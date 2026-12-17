@@ -1,0 +1,47 @@
+name: Build Shahin Linux
+
+on:
+  workflow_dispatch:        # manual "Run workflow" button
+  push:
+    tags: ["v*"]            # tag like v1.0 to also publish a release
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # Build inside Debian trixie so the toolchain matches the target release
+    container:
+      image: debian:trixie
+      options: --privileged
+
+    steps:
+      - name: Install git and certificates
+        run: apt-get update && apt-get install -y git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: Build ISO
+        run: |
+          chmod +x build-shahin-linux.sh
+          ./build-shahin-linux.sh "$GITHUB_WORKSPACE/out"
+
+      - name: Upload ISO as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shahin-linux-iso
+          path: |
+            out/*.iso
+            out/*.sha256
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.iso
+            out/*.sha256
