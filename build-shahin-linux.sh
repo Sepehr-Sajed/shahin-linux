@@ -68,7 +68,7 @@ curl
 wget
 htop
 vim
-neofetch
+fastfetch
 PKGS
 
 # ---- Branding hook (runs inside the image at build time) ----
