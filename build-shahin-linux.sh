@@ -42,8 +42,12 @@ lightdm-gtk-greeter
 # Installer (Calamares) and bootloaders it needs
 calamares
 calamares-settings-debian
-grub-pc
-grub-efi-amd64
+grub-common
+grub-pc-bin
+grub-efi-amd64-bin
+grub-efi-amd64-signed
+shim-signed
+efibootmgr
 os-prober
 dosfstools
 e2fsprogs
