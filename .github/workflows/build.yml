@@ -3,10 +3,10 @@ name: Build Shahin Linux
 on:
   workflow_dispatch:        # manual "Run workflow" button
   push:
-    tags: ["v*"]            # tag like v1.0 to also publish a release
+    tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: write           # needed to create releases
 
 jobs:
   build-iso:
@@ -27,21 +27,27 @@ jobs:
         run: |
           chmod +x build-shahin-linux.sh
           ./build-shahin-linux.sh "$GITHUB_WORKSPACE/out"
+          ls -lh "$GITHUB_WORKSPACE/out"/*.iso
 
-      - name: Upload ISO as artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: shahin-linux-iso
-          path: |
-            out/*.iso
-            out/*.sha256
-          compression-level: 0
-          retention-days: 14
-
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # 1) Release: the ISO is a normal downloadable file (never a zip).
+      #    Find it on the repo page under "Releases" -> Assets.
+      #    GitHub limits a release file to 2 GB; if this step fails, use step 2.
+      - name: Publish ISO as a release
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Shahin Linux build ${{ github.run_number }}
+          prerelease: true
           files: |
-            out/*.iso
-            out/*.sha256
+            out/shahin-linux-*.iso
+            out/shahin-linux-*.sha256
+
+      # 2) Artifact without zipping (archive: false)
+      - name: Upload ISO artifact (not zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/shahin-linux-1.0-amd64.iso
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
