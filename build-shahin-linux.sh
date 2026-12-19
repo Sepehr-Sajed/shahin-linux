@@ -28,7 +28,7 @@ lb config \
   --iso-application "Shahin Linux" \
   --iso-publisher "Shahin Linux" \
   --iso-volume "SHAHIN_${VERSION}" \
-  --bootappend-live "boot=live components quiet splash hostname=shahin username=shahin locales=en_US.UTF-8 timezone=Asia/Tehran keyboard-layouts=us,ir keyboard-options=grp:alt_shift_toggle"
+  --bootappend-live "boot=live components quiet splash hostname=shahin username=shahin locales=en_US.UTF-8 timezone=Asia/Tehran utc=no keyboard-layouts=us,ir keyboard-options=grp:alt_shift_toggle"
 
 # ---- Required packages (the build fails if one of these is missing) ----
 mkdir -p config/package-lists
@@ -42,6 +42,7 @@ lightdm-gtk-greeter
 # Installer (Calamares) and bootloaders it needs
 calamares
 calamares-settings-debian
+grub2-common
 grub-common
 grub-pc-bin
 grub-efi-amd64-bin
@@ -85,6 +86,7 @@ OPT="lxqt-archiver lximage-qt qpdfview screengrab featherpad pavucontrol-qt nm-t
  fonts-vazirmatn firefox-esr-l10n-fa \
  ufw wireguard-tools openvpn network-manager-openvpn torbrowser-launcher \
  timeshift zram-tools unattended-upgrades \
+ open-vm-tools open-vm-tools-desktop \
  blueman cups system-config-printer flatpak synaptic \
  firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211"
 apt-get update || true
@@ -157,6 +159,27 @@ Wallpaper=/usr/share/backgrounds/shahin/wallpaper.png
 WallpaperMode=zoom
 EOF
 done
+
+# Fallback: apply the wallpaper once at first login with pcmanfm-qt's own command
+cat > /usr/local/bin/shahin-set-wallpaper <<'EOF'
+#!/bin/sh
+STAMP="$HOME/.config/shahin-wallpaper-set"
+[ -e "$STAMP" ] && exit 0
+sleep 5
+pcmanfm-qt --profile=lxqt --set-wallpaper=/usr/share/backgrounds/shahin/wallpaper.png --wallpaper-mode=zoom
+mkdir -p "$HOME/.config"
+touch "$STAMP"
+EOF
+chmod +x /usr/local/bin/shahin-set-wallpaper
+mkdir -p /etc/xdg/autostart
+cat > /etc/xdg/autostart/shahin-wallpaper.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Shahin wallpaper
+Exec=/usr/local/bin/shahin-set-wallpaper
+Terminal=false
+NoDisplay=true
+EOF
 
 # Login screen
 mkdir -p /etc/lightdm
@@ -596,9 +619,33 @@ else
   echo "WARNING: /etc/calamares/settings.conf not found"
 fi
 
+# Offline bootloader helper. The stock Debian helper runs "apt-get install grub-*"
+# inside the new system, which needs internet and can hang. GRUB is already in the image.
+mkdir -p /usr/share/shahin
+cat > /usr/share/shahin/bootloader-config <<'EOF'
+#!/bin/bash
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+echo "Shahin bootloader-config: GRUB is already part of the image (offline)."
+if [ -n "$CHROOT" ] && [ -d "$CHROOT" ]; then
+  timeout 120 chroot "$CHROOT" /usr/sbin/update-grub || echo "update-grub skipped"
+fi
+exit 0
+EOF
+chmod +x /usr/share/shahin/bootloader-config
+FOUND=0
+for H in $(find /usr -type f \( -name 'calamares-bootloader-config' -o -name 'bootloader-config' \) 2>/dev/null); do
+  if [ "$H" != /usr/share/shahin/bootloader-config ]; then
+    cp -f /usr/share/shahin/bootloader-config "$H"
+    chmod +x "$H"
+    echo "Replaced bootloader helper: $H"
+    FOUND=1
+  fi
+done
+[ "$FOUND" = 1 ] || echo "WARNING: Debian bootloader helper not found; the installer may try to download GRUB"
+
 # Installer launcher (desktop + menu)
 mkdir -p /etc/skel/Desktop
-cat > /usr/share/applications/install-shahin.desktop <<'EOF'
+cat > /usr/share/applications/install-debian.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Install Shahin Linux
@@ -608,8 +655,9 @@ Exec=sudo -E calamares
 Terminal=false
 Categories=System;
 EOF
-cp /usr/share/applications/install-shahin.desktop /etc/skel/Desktop/install-shahin.desktop
-chmod +x /etc/skel/Desktop/install-shahin.desktop
+cp /usr/share/applications/install-debian.desktop /etc/skel/Desktop/install-debian.desktop
+chmod +x /etc/skel/Desktop/install-debian.desktop
+rm -f /usr/share/applications/install-shahin.desktop /etc/skel/Desktop/install-shahin.desktop
 HOOK
 
 # ---- Hook 0400: system defaults (display manager, memory, firewall, first boot) ----
@@ -657,6 +705,9 @@ BACKSPACE="guess"
 KB
 echo "Asia/Tehran" > /etc/timezone
 ln -sf /usr/share/zoneinfo/Asia/Tehran /etc/localtime
+# Hardware clock in local time (as Windows and VMware do), so the time is not shifted
+printf '0.0 0 0.0\n0\nLOCAL\n' > /etc/adjtime
+hwclock --localtime --hctosys 2>/dev/null || true
 touch "$STAMP"
 EOF
 chmod +x /usr/local/sbin/shahin-firstboot.sh
